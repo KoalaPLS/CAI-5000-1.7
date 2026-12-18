@@ -134,21 +134,28 @@ namespace CombatAI
         {
             get
             {
-                bool cleanUp = false;
                 _targetedBy.Clear();
+                if (targetedBy.Count == 0)
+                {
+                    return _targetedBy;
+                }
+                int now = GenTicks.TicksGame;
                 for (int i = 0; i < targetedBy.Count; i++)
                 {
                     Pair<Thing, int> pair = targetedBy[i];
-                    if (GenTicks.TicksGame - pair.Second > 240)
+                    if (now - pair.Second > 240 || !IsLiveTargeter(pair.First))
                     {
-                        cleanUp = true;
+                        // Remove the cached reference as well as excluding it from
+                        // this query. The original order of live threats is preserved.
+                        if (now - pair.Second <= 240 && !reportedInvalidTargeter)
+                        {
+                            reportedInvalidTargeter = true;
+                            Log.Message("[CAI-5000] Cover threat lifecycle: pruned a stale incoming attacker.");
+                        }
+                        targetedBy.RemoveAt(i--);
                         continue;
                     }
                     _targetedBy.Add(pair.First);
-                }
-                if (cleanUp)
-                {
-                    targetedBy.RemoveAll(t => GenTicks.TicksGame - t.Second > 240);
                 }
                 return _targetedBy;
             }
@@ -237,10 +244,23 @@ namespace CombatAI
             NumAllies = 0;
         }
 
+        private static bool reportedInvalidTargeter;
+
+        private static bool IsLiveTargeter(Thing thing)
+        {
+            return thing != null && !thing.Destroyed && thing.Spawned && thing.Map != null &&
+                   !(thing is Pawn pawn && pawn.Dead);
+        }
+
         public void BeingTargeted(Thing targeter)
         {
-            targetedBy.RemoveAll(t => GenTicks.TicksGame - t.Second > 90 || t.First == targeter);
-            targetedBy.Add(new Pair<Thing, int>(targeter, GenTicks.TicksGame));
+            if (!IsLiveTargeter(targeter))
+            {
+                return;
+            }
+            int now = GenTicks.TicksGame;
+            targetedBy.RemoveAll(t => now - t.Second > 90 || t.First == targeter || !IsLiveTargeter(t.First));
+            targetedBy.Add(new Pair<Thing, int>(targeter, now));
         }
 
         #endregion

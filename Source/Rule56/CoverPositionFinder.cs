@@ -61,9 +61,7 @@ namespace CombatAI
 	        checks        = 0;
 //	        checksFault   = 0;
 	        checksSkipped = 0;
-            request.caster.TryGetSightReader(out SightReader sightReader);
-            request.caster.TryGetAvoidanceReader(out AvoidanceReader avoidanceReader);
-            if (sightReader == null || avoidanceReader == null)
+            if (!TryGetSearchReaders(request.caster, out SightReader sightReader, out AvoidanceReader avoidanceReader))
             {
                 coverCell = IntVec3.Invalid;
                 return false;
@@ -80,23 +78,7 @@ namespace CombatAI
             {
                 request.maxRangeFromLocus = float.MaxValue;
             }
-            enemyVerbs.Clear();
-            int enemiesWarmingUp = 0;
-            if (request.majorThreats != null)
-            {
-                for (int i = 0; i < request.majorThreats.Count; i++)
-                {
-                    Verb verb = request.majorThreats[i].TryGetAttackVerb();
-                    if (verb != null && !verb.IsMeleeAttack)
-                    {
-                        enemyVerbs.Add(GetCanHitTargetFunc(request.majorThreats[i], verb));
-                        if (verb.WarmingUp || verb.Bursting)
-                        {
-                            enemiesWarmingUp += 1;
-                        }
-                    }
-                }
-            }
+            int enemiesWarmingUp = CollectThreatVerbs(request.majorThreats, map);
             metric_cover.Begin(map, sightReader, avoidanceReader, request.locus);
             metric_coverPath.Begin(map, sightReader, avoidanceReader, request.locus);
             IntVec3            dutyDest           = caster.TryGetNextDutyDest(request.maxRangeFromCaster);
@@ -186,9 +168,7 @@ namespace CombatAI
 	        checks        = 0;
 //	        checksFault   = 0;
 	        checksSkipped = 0;
-            request.caster.TryGetSightReader(out SightReader sightReader);
-            request.caster.TryGetAvoidanceReader(out AvoidanceReader avoidanceReader);
-            if (sightReader == null || avoidanceReader == null)
+            if (!TryGetSearchReaders(request.caster, out SightReader sightReader, out AvoidanceReader avoidanceReader))
             {
                 coverCell = IntVec3.Invalid;
                 return false;
@@ -205,23 +185,7 @@ namespace CombatAI
             {
                 request.maxRangeFromLocus = float.MaxValue;
             }
-            enemyVerbs.Clear();
-            int enemiesWarmingUp = 0;
-            if (request.majorThreats != null)
-            {
-                for (int i = 0; i < request.majorThreats.Count; i++)
-                {
-                    Verb verb = request.majorThreats[i].TryGetAttackVerb();
-                    if (verb != null && !verb.IsMeleeAttack)
-                    {
-                        enemyVerbs.Add(GetCanHitTargetFunc(request.majorThreats[i], verb));
-                        if (verb.WarmingUp || verb.Bursting)
-                        {
-                            enemiesWarmingUp += 1;
-                        }
-                    }
-                }
-            }
+            int enemiesWarmingUp = CollectThreatVerbs(request.majorThreats, map);
             parentTree.Clear();
             scores.Clear();
             metric_retreat.Begin(map, sightReader, avoidanceReader, request.locus);
@@ -314,9 +278,7 @@ namespace CombatAI
 	        checks        = 0;
 //	        checksFault   = 0;
 	        checksSkipped = 0;
-            request.caster.TryGetSightReader(out SightReader sightReader);
-            request.caster.TryGetAvoidanceReader(out AvoidanceReader avoidanceReader);
-            if (sightReader == null || avoidanceReader == null)
+            if (!TryGetSearchReaders(request.caster, out SightReader sightReader, out AvoidanceReader avoidanceReader))
             {
                 coverCell = IntVec3.Invalid;
                 return false;
@@ -333,26 +295,10 @@ namespace CombatAI
             {
                 request.maxRangeFromLocus = float.MaxValue;
             }
-            enemyVerbs.Clear();
-            int enemiesWarmingUp = 0;
-            if (request.majorThreats != null)
-            {
-                for (int i = 0; i < request.majorThreats.Count; i++)
-                {
-                    Verb verb = request.majorThreats[i].TryGetAttackVerb();
-                    if (verb != null && !verb.IsMeleeAttack)
-                    {
-                        enemyVerbs.Add(GetCanHitTargetFunc(request.majorThreats[i], verb));
-                        if (verb.WarmingUp || verb.Bursting)
-                        {
-                            enemiesWarmingUp += 1;
-                        }
-                    }
-                }
-            }
+            int enemiesWarmingUp = CollectThreatVerbs(request.majorThreats, map);
             if (enemyVerbs.Count == 0)
             {
-                Log.Warning("TryFindDuckPosition got no major threats nor a target thing. Locs num is 0.");
+                // Threats can expire during combat. With no valid ranged threat there is no duck job.
                 coverCell = IntVec3.Invalid;
                 return false;
             }
@@ -419,46 +365,127 @@ namespace CombatAI
             return bestCell.IsValid && bestVisibleTo == 0;
         }
 
-        private static Func<IntVec3, bool> GetCanHitTargetFunc(Thing thing, Verb verb)
+        private static bool reportedInvalidThreat;
+        private static bool reportedSightFallback;
+
+        // The list may outlive a raid pawn, a despawn or a map transition. Validate
+        // before obtaining its verb, and never represent an invalid threat as a
+        // predicate that always returns false (duck would then think it is safe).
+        private static bool IsLiveOnMap(Thing thing, Map map)
         {
-	        IntVec3 position = thing.Position;
-	        if (thing.Map.Sight().TryGetReader(thing, out SightReader reader))
-	        {
-		        ulong thingFlags = thing.GetThingFlags();
-		        float minDistSqr = Maths.Min(reader.GetNearestEnemy(position).DistanceToSquared(position), Maths.Sqr(verb.EffectiveRange + 5));
-		        return cell =>
-		        {
-			        if (cell.DistanceToSquared(position) < minDistSqr && (reader.GetDynamicFriendlyFlags(cell) & thingFlags) != 0)
-			        {
-				        checks++;
-				        return verb.CanHitTarget(cell);
-			        }
-			        checksSkipped++;
-//			        if (verb.CanHitTarget(cell))
-//			        {
-//				        checksFault++;
-//			        }
-			        return false;
-		        };
-	        }
-	        else
-	        {
-		        float minDistSqr = Maths.Sqr(verb.EffectiveRange);
-		        return cell =>
-		        {
-			        if (cell.DistanceToSquared(position) < minDistSqr)
-			        {
-				        checks++;
-				        return verb.CanHitTarget(cell);
-			        }
-			        checksSkipped++;
-//			        if (verb.CanHitTarget(cell))
-//			        {
-//				        checksFault++;
-//			        }
-			        return false;
-		        };
-	        }
+            return map != null && thing != null && !thing.Destroyed && thing.Spawned &&
+                   thing.Map == map && !(thing is Pawn pawn && pawn.Dead);
+        }
+
+        private static bool TryGetSearchReaders(Pawn caster, out SightReader sightReader, out AvoidanceReader avoidanceReader)
+        {
+            sightReader = null;
+            avoidanceReader = null;
+            if (caster == null || caster.Destroyed || !caster.Spawned || caster.Dead)
+            {
+                return false;
+            }
+            Map map = caster.Map;
+            if (map == null)
+            {
+                return false;
+            }
+            SightTracker sight = map.GetComp_Fast<SightTracker>();
+            AvoidanceTracker avoidance = map.GetComp_Fast<AvoidanceTracker>();
+            return sight != null && avoidance != null &&
+                   sight.TryGetReader(caster, out sightReader) && sightReader != null &&
+                   avoidance.TryGetReader(caster, out avoidanceReader) && avoidanceReader != null;
+        }
+
+        private static int CollectThreatVerbs(List<Thing> threats, Map map)
+        {
+            enemyVerbs.Clear();
+            int warmingUp = 0;
+            if (threats == null)
+            {
+                return warmingUp;
+            }
+            for (int i = 0; i < threats.Count; i++)
+            {
+                Thing threat = threats[i];
+                if (!IsLiveOnMap(threat, map))
+                {
+                    if (!reportedInvalidThreat)
+                    {
+                        reportedInvalidThreat = true;
+                        Log.Message("[CAI-5000] Cover threat lifecycle: ignored an invalid or off-map attacker.");
+                    }
+                    continue;
+                }
+
+                Verb verb = threat.TryGetAttackVerb();
+                if (verb == null || verb.verbProps == null || verb.IsMeleeAttack)
+                {
+                    continue;
+                }
+
+                // A weapon transfer can invalidate the verb's caster independently
+                // of the threat Thing. A detached verb is not a usable LOS source.
+                Thing verbCaster = verb.Caster;
+                if (!IsLiveOnMap(verbCaster, map))
+                {
+                    if (!reportedInvalidThreat)
+                    {
+                        reportedInvalidThreat = true;
+                        Log.Message("[CAI-5000] Cover threat lifecycle: ignored a ranged verb without a live caster.");
+                    }
+                    continue;
+                }
+
+                enemyVerbs.Add(GetCanHitTargetFunc(threat, verb, map));
+                if (verb.WarmingUp || verb.Bursting)
+                {
+                    warmingUp++;
+                }
+            }
+            return warmingUp;
+        }
+
+        private static Func<IntVec3, bool> GetCanHitTargetFunc(Thing thing, Verb verb, Map map)
+        {
+            IntVec3 position = thing.Position;
+            SightTracker sight = map.GetComp_Fast<SightTracker>();
+            if (sight != null && sight.TryGetReader(thing, out SightReader reader) && reader != null)
+            {
+                ulong thingFlags = thing.GetThingFlags();
+                float minDistSqr = Maths.Min(reader.GetNearestEnemy(position).DistanceToSquared(position), Maths.Sqr(verb.EffectiveRange + 5));
+                return cell =>
+                {
+                    if (cell.DistanceToSquared(position) < minDistSqr && (reader.GetDynamicFriendlyFlags(cell) & thingFlags) != 0 &&
+                        IsLiveOnMap(thing, map) && IsLiveOnMap(verb.Caster, map))
+                    {
+                        checks++;
+                        return verb.CanHitTarget(cell);
+                    }
+                    checksSkipped++;
+                    return false;
+                };
+            }
+
+            // A live ranged threat without a sight reader still exists. Preserve
+            // the original direct CanHitTarget fallback rather than classify it as safe.
+            if (!reportedSightFallback)
+            {
+                reportedSightFallback = true;
+                Log.Message("[CAI-5000] Cover threat lifecycle: using direct hit testing for a live threat without a sight reader.");
+            }
+            float fallbackDistSqr = Maths.Sqr(verb.EffectiveRange);
+            return cell =>
+            {
+                if (cell.DistanceToSquared(position) < fallbackDistSqr &&
+                    IsLiveOnMap(thing, map) && IsLiveOnMap(verb.Caster, map))
+                {
+                    checks++;
+                    return verb.CanHitTarget(cell);
+                }
+                checksSkipped++;
+                return false;
+            };
         }
     }
 }
